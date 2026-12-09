@@ -7,7 +7,8 @@ import Security
 /// cmdKey   = HMAC(master, "cmd")   signs commands; only the Mac can check them (the worker never sees it).
 enum Keys {
     static let service = "dashboard.master"
-    static var workerURL: URL { URL(string: Bundle.main.object(forInfoDictionaryKey: "DashWorkerURL") as? String ?? "")! }
+    static var defaultWorkerURL: URL { URL(string: Bundle.main.object(forInfoDictionaryKey: "DashWorkerURL") as? String ?? "")! }
+    static var workerURL: URL { Workspaces.shared.active.flatMap { URL(string: $0.workerURL) } ?? defaultWorkerURL }
     static var sharedGroup: String { Bundle.main.object(forInfoDictionaryKey: "DashKeychainGroup") as? String ?? "" }
 
     static func master() -> Data? {
@@ -39,6 +40,13 @@ enum Keys {
         ra[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(ra as CFDictionary, nil)
     }
+    static func removeMaster() {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dashboard.read", kSecAttrAccessGroup as String: sharedGroup] as CFDictionary)
+        #if DEBUG
+        UserDefaults.standard.removeObject(forKey: "debugMaster")
+        #endif
+    }
     static func derive(_ master: Data, _ label: String) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: SymmetricKey(data: master)))
     }
@@ -48,10 +56,10 @@ enum Keys {
     }
 
     /// Signed request to the worker. `path` may include a query; only the path part is signed.
-    static func request(_ pathAndQuery: String, method: String = "GET", body: Any? = nil, readKeyHex: String? = nil) -> URLRequest? {
+    static func request(_ pathAndQuery: String, method: String = "GET", body: Any? = nil, readKeyHex: String? = nil, workerURL: URL? = nil) -> URLRequest? {
         let rk: Data
         if let h = readKeyHex { rk = Data(hexString: h) } else if let m = master() { rk = derive(m, "read") } else { return nil }
-        guard let url = URL(string: pathAndQuery, relativeTo: workerURL) else { return nil }
+        guard let url = URL(string: pathAndQuery, relativeTo: workerURL ?? self.workerURL) else { return nil }
         var r = URLRequest(url: url, timeoutInterval: 20)
         r.httpMethod = method
         let ts = String(Int64(Date().timeIntervalSince1970 * 1000))
@@ -62,7 +70,7 @@ enum Keys {
     }
 
     /// One-time pairing: fetch the Mac's encrypted blob with the code, decrypt it here.
-    static func pair(code raw: String) async throws {
+    static func pair(code raw: String, workerURL: URL = Keys.defaultWorkerURL) async throws {
         let map: [Character: Character] = ["I": "1", "L": "1", "O": "0", "U": "V"]
         let code = String(raw.uppercased().compactMap { c -> Character? in
             let c2 = map[c] ?? c; return "0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(c2) ? c2 : nil })
@@ -79,7 +87,7 @@ enum Keys {
                                          info: Data("v1".utf8), outputByteCount: 32)
         let master = try AES.GCM.open(try AES.GCM.SealedBox(combined: blob), using: key)
         saveMaster(master)
-        guard let hello = request("/api/hello", method: "POST", body: ["name": "iPhone"]) else { throw Msg("Key not saved.") }
+        guard let hello = request("/api/hello", method: "POST", body: ["name": "iPhone"], workerURL: workerURL) else { throw Msg("Key not saved.") }
         let (_, hr) = try await URLSession.shared.data(for: hello)
         guard (hr as? HTTPURLResponse)?.statusCode == 200 else { throw Msg("The mailbox did not accept this phone.") }
     }

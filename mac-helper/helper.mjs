@@ -291,7 +291,6 @@ async function fetchUploads(ids) {
     const ext = buf[0] === 0x89 ? '.png' : '.jpg';
     const f = path.join(UPLOADS, new Date().toISOString().slice(0, 10) + '-' + id.slice(0, 8) + ext);
     fs.writeFileSync(f, buf, { mode: 0o600 }); fs.chmodSync(f, 0o600);
-    wk('/api/mac/upload/done', { id }).catch(() => {});
     out.push(f);
   }
   return out;
@@ -328,7 +327,9 @@ async function handle(row) {
       case 'shell': return await shell(row.id, args);
       case 'send': { const w = byId(args.sessionId); if (!w) throw new Error('window ' + (args.letter || '') + ' is closed');
         const files = await fetchUploads(args.attach);
+        if (args.interrupt === true) { await interruptWindow(w); await sleep(400); }
         await sendToWindow(w, [...files, String(args.text || '').slice(0, 4000)].filter(Boolean).join(' '));
+        for (const id of args.attach || []) wk('/api/mac/upload/done', { id }).catch(() => {});
         return done('Sent to ' + w.letter + (files.length ? ' with ' + files.length + ' picture' + (files.length > 1 ? 's' : '') : '') + '.'); }
       case 'interrupt': { const w = byId(args.sessionId); if (!w) throw new Error('window closed'); await interruptWindow(w); return done('Pressed Esc in ' + w.letter + '.'); }
       case 'key': { const w = byId(args.sessionId); if (!w) throw new Error('window closed'); const name = await pressKey(w, String(args.key)); return done('Pressed ' + name + ' in ' + w.letter + '.'); }
@@ -340,7 +341,7 @@ async function handle(row) {
       case 'startdev': return done(JSON.stringify(await startDev(args)));
       case 'remind': { const at = Number(args.at), message = String(args.text || '').slice(0, 200); if (!message || at <= Date.now() || at > Date.now() + 7 * 864e5) throw new Error('invalid reminder'); const script = 'delay ' + Math.ceil((at - Date.now()) / 1000) + '\ndisplay notification ' + JSON.stringify(message) + ' with title "Dashboard reminder"'; const p = spawn('/usr/bin/osascript', ['-e', script], { detached: true, stdio: 'ignore' }); p.unref(); return done('Reminder scheduled on the Mac.'); }
       case 'openlocal': return done(JSON.stringify(await openLocal(args.port)));
-      case 'newwindow': { const files = await fetchUploads(args.attach); return done(await newWindow(args, [...files, String(args.text || '').slice(0, 2000)].filter(Boolean).join(' '))); }
+      case 'newwindow': { const files = await fetchUploads(args.attach); const result = await newWindow(args, [...files, String(args.text || '').slice(0, 2000)].filter(Boolean).join(' ')); for (const id of args.attach || []) wk('/api/mac/upload/done', { id }).catch(() => {}); return done(result); }
       case 'action': return done(await action(args.id, ws, args.arg));
       default: throw new Error('unknown command ' + c.kind);
     }
@@ -425,7 +426,7 @@ async function mac() {
 
 // ------------------------------------------------------------------ games
 const geoCache = {};
-const geoDue = g => !geoCache[g.id] || Date.now() - geoCache[g.id].attempt >= 600_000;
+const geoDue = g => !geoCache[g.id] || Date.now() - geoCache[g.id].attempt >= (geoCache[g.id].note ? 60_000 : 600_000);
 const geoStart = g => { const c = geoCache[g.id] ||= { points: [], at: 0 }; c.attempt = Date.now(); return c; };
 const geoFail = (g, e) => { const c = geoCache[g.id]; if (c) c.note = g.name + ': ' + e.message; };
 const geoName = value => { let s = String(value || '').trim(); try { s = decodeURIComponent(s); } catch {} return s; };
@@ -741,7 +742,7 @@ async function alert(type, data, target) { const message = alertText(type, data,
 let stats = { games: {}, money: null, sites: {}, testflight: null, usage: null, at: {} };
 let prevWaiting = new Set(Object.keys(alerted.waiting || {}));
 async function collectStats() {
-  for (const g of CFG.games) {
+  await Promise.all(CFG.games.map(async g => {
     const s = stats.games[g.id] ||= {};
     const geoAttempt = ['custom-admin-api', 'supabase-visits'].includes(g.adapter.type) && geoDue(g);
     try {
@@ -754,11 +755,11 @@ async function collectStats() {
           const extra = lastDays(7).map(d => rc.data[d] || 0); s.days = (s.days || extra.map(() => 0)).map((v, i) => v + extra[i]); s.sources = { ...(s.sources || {}), [src.label]: extra[6] }; s.sourceNote = ''; }
         else s.sourceNote = src.label + ': ' + rc.note;
       }
-    } catch (e) { s.note = 'Could not read numbers: ' + e.message; if (geoAttempt) { if (geoDue(g)) geoStart(g); geoFail(g, e); } }
+    } catch (e) { log('adapter ' + g.id, e.message); s.note = 'Could not read numbers: ' + e.message; if (geoAttempt) { if (geoDue(g)) geoStart(g); geoFail(g, e); } }
     const prev = stats.sites[g.id], cur = await site(g.site); cur.fails = cur.up ? 0 : (prev?.fails || 0) + 1; stats.sites[g.id] = cur;
     if (cur.fails === (CFG.alerts.siteDownAfterFails || 2)) alert('siteDown', { game: g.name }, { tab: 'games', game: g.id });
     if (prev && prev.fails >= (CFG.alerts.siteDownAfterFails || 2) && cur.up) alert('siteUp', { game: g.name }, { tab: 'games', game: g.id });
-  }
+  }));
   try { stats.money = await stripe(); for (const f of stats.money.fresh || []) wk('/api/mac/alert', { kind: 'sale', sale: { id: f.id, cents: f.net, game: f.g, gameName: CFG.games.find(g => g.id === f.g)?.name || '', item: f.item, at: Date.now() } }).catch(e => log('sale alert', e.message)); } catch (e) { stats.money = { connected: false, error: e.message }; }
   try { stats.total = await stripeTotal(); } catch (e) { log('stripe total', e.message); }
   stats.at.stats = Date.now();
@@ -840,7 +841,7 @@ async function loop() {
   log('helper started; worker', WORKER);
   cleanUploads(); setInterval(cleanUploads, 6 * 3600_000);
   startLocalSites((title, port, project) => alert('show', { title, project }, { tab: 'local', port, title }));
-  let busy = false;
+  let busy = false, collecting = false;
   for (;;) {
     try {
       const { cmds } = await wk('/api/mac/pull');
@@ -849,7 +850,9 @@ async function loop() {
         busy = true;
         (async () => {
           try {
-            if (!stats.at.stats || Date.now() - stats.at.stats > CFG.poll.statsSeconds * 1000) await collectStats();
+            if (!collecting && (!stats.at.stats || Date.now() - stats.at.stats > CFG.poll.statsSeconds * 1000)) {
+              collecting = true; collectStats().catch(e => log('stats', e.message)).finally(() => { collecting = false; });
+            }
             await refreshVisitorLive();
             const ws = await windows();
             await wk('/api/mac/state', await buildState(ws));

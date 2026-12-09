@@ -597,8 +597,8 @@ function newWindowSheet() {
   const syncCmd = () => { const c = $('#nwcmd').value.trim(); document.querySelectorAll('[data-nc]').forEach(x => x.classList.toggle('on', x.dataset.nc === c)); $('.tprompt.nw').style.display = /^claude\b/.test(c) ? '' : 'none'; };
   document.querySelectorAll('[data-nc]').forEach(b => b.onclick = () => { $('#nwcmd').value = b.dataset.nc; syncCmd(); });
   $('#nwcmd').oninput = syncCmd;
-  $('#nwgo').onclick = async () => { const cmd = $('#nwcmd').value.trim(), claude = /^claude\b/.test(cmd), text = claude ? $('#nwtext').value.trim() : '', ids = claude ? await uploadAll('nwtext') : []; if (ids === null) return; closeSheet();
-    command('newwindow', { project: pick.name, ...(pick.dir ? { dir: pick.dir } : {}), cmd, text, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Opening ' + (cmd || 'a shell') + ' in ' + pick.name + '…' }); };
+  $('#nwgo').onclick = async () => { const cmd = $('#nwcmd').value.trim(), claude = /^claude\b/.test(cmd), text = claude ? $('#nwtext').value.trim() : '', ids = claude ? await uploadAll('nwtext') : []; if (ids === null) return;
+    const sent = await command('newwindow', { project: pick.name, ...(pick.dir ? { dir: pick.dir } : {}), cmd, text, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Opening ' + (cmd || 'a shell') + ' in ' + pick.name + '…' }); if (sent) { pics.nwtext = []; closeSheet(); } };
   sheet.voiceTarget = '#nwtext';
 }
 function quickAction(id) {
@@ -704,6 +704,7 @@ document.addEventListener('click', e => {
   if (d.wf) return worldFilter(d.wf);
   if (d.vgame) { visitorGame = d.vgame; visitorsRender(); return; }
   if (d.visitor) { visitorSheet(d.visitor); return; }
+  if (d.vlist) { visitorList(d.vlist); return; }
   if (b.id === 'globe-expand' || b.id === 'globe-close') { $('#world').classList.toggle('expanded', b.id === 'globe-expand'); globe?.resize(); return; }
   if (d.game) { closeSheet(); gameSel = d.game; localStorage.game = d.game; return go('games'); }
   if (d.pick) { gameSel = d.pick; localStorage.game = d.pick; return render(); }
@@ -780,7 +781,7 @@ document.addEventListener('keydown', e => { if ((e.target.id === 'tin' || e.targ
 async function sendSheet() {
   const t = $('#rtext')?.value.trim(), w = (S?.windows || []).find(x => x.sessionId === sheet.win); if ((!t && !pics.rtext?.length) || !w) return;
   const ids = await uploadAll('rtext'); if (ids === null) return;
-  closeSheet(); command('send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Sent to ' + w.letter });
+  const sent = await command('send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Sent to ' + w.letter }); if (sent) { pics.rtext = []; closeSheet(); }
 }
 
 // ------------------------------------------------------------ pictures (screenshots) for Claude
@@ -797,14 +798,19 @@ function redrawThumbs(id) {
 function shrink(file) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), img = new Image();
+    const fail = () => { URL.revokeObjectURL(url); rej(new Error('Could not convert this picture. Try a JPEG or PNG.')); };
     img.onload = () => {
-      const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-      const d = c.toDataURL('image/jpeg', 0.85); res({ url: d, data: d.split(',')[1] });
+      try {
+        const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        const ctx = c.getContext('2d'); if (!ctx || !c.width || !c.height) throw Error('canvas');
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const d = c.toDataURL('image/jpeg', 0.8);
+        if (!d.startsWith('data:image/jpeg;base64,') || d.length > 11_200_000) throw Error('encoding');
+        URL.revokeObjectURL(url); res({ url: d, data: d.slice(d.indexOf(',') + 1) });
+      } catch { fail(); }
     };
-    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('could not read that picture')); };
-    img.src = url;
+    img.onerror = fail; img.src = url;
   });
 }
 function pickPics(id) {
@@ -824,7 +830,7 @@ async function uploadAll(id) {
   try {
     const ids = [];
     for (const p of a) ids.push((await api('/api/upload', 'POST', { data: p.data })).id);
-    pics[id] = []; redrawThumbs(id); return ids;
+    return ids;
   } catch (e) { toast('Pictures not sent: ' + e.message, 4000); return null; }
 }
 function grow(t) {
@@ -857,16 +863,12 @@ async function sendTerm(now = false, target = null) {
   if (termMode === 'shell') { el.value = '';  command('shell', { cmd: t }, { okText: 'Running on the Mac…' }); }
   else {
     const w = target || curWin(); if (!w) return;
-    const attached = (pics.tin || []).slice();
     const ids = await uploadAll('tin'); if (ids === null) return;
-    if (now) {
-      const sent = await command('key', { sessionId: w.sessionId, letter: w.letter, key: 'esc' }, { okText: 'Stopping ' + w.letter + '…' });
-      if (!sent) { pics.tin = attached; redrawThumbs('tin'); return; }
-      await new Promise(resolve => setTimeout(resolve, 400));
-    }
+    const sent = await command('send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(now ? { interrupt: true } : {}), ...(ids.length ? { attach: ids } : {}) }, { okText: 'Sent to ' + w.letter });
+    if (!sent) return;
+    pics.tin = [];
     const current = $('#tin'); if (curWin()?.sessionId === w.sessionId && current) current.value = '';
     drafts[w.sessionId] = ''; sessionStorage.drafts = JSON.stringify(drafts);
-    command('send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Sent to ' + w.letter });
   }
   el.blur(); render.jump = true; render();
 }
@@ -937,12 +939,13 @@ async function assistantSubmit(text) {
   msg.text = out || 'Here is an action you can review.'; msg.thinking = false; assistantBusy = false; assistantMood = result?.code ? 'alert' : 'happy'; assistantBadge(); saveAssistant(); assistantDraw();
 }
 function assistantConfirm(a) {
-  if (!a) return; const label = a.label; confirmSheet(label + '?', a.kind === 'broadcast' ? 'Send to the selected windows: Please use Codex for bulk work to save Claude usage.' : a.kind === 'send' ? 'Send to window ' + ((S?.windows || []).find(w => w.sessionId === a.args.sessionId)?.letter || '?') + ': ' + a.args.text : a.kind === 'newwindow' ? 'Start Codex in ' + a.args.project + ' with task: ' + (a.args.text || '(none)') : a.kind === 'remind' ? 'Mac reminder: ' + a.args.text + ' at ' + new Date(a.args.at).toLocaleString() : 'This will run on your Mac after you confirm.', 'Confirm', a.kind === 'closewindow', async () => { assistantOpen(); await assistantRun(a); });
+  if (!a) return; const label = a.label; confirmSheet(label + '?', a.kind === 'broadcast' ? 'Send to the selected windows: Please use Codex for bulk work to save Claude usage.' : a.kind === 'send' ? 'Send to window ' + ((S?.windows || []).find(w => w.sessionId === a.args.sessionId)?.letter || '?') + ': ' + a.args.text : a.kind === 'newwindow' ? 'Start Codex in ' + a.args.project + ' with task: ' + (a.args.text || '(none)') : a.kind === 'remind' ? 'Reminder: ' + a.args.text + ' at ' + new Date(a.args.at).toLocaleString() : 'This will run on your Mac after you confirm.', 'Confirm', a.kind === 'closewindow', async () => { assistantOpen(); await assistantRun(a); });
 }
 async function assistantRun(a) {
   const progress = assistantAdd('Working…');
   const update = t => { progress.text = t; saveAssistant(); assistantDraw(); };
-  if (a.kind === 'speak') { if (!window.speechSynthesis) return update('Speech is unavailable here. Native TTS needs build 4.'); speechSynthesis.speak(new SpeechSynthesisUtterance(assistantTurns.filter(x => x.role === 'assistant' && x !== progress).at(-1)?.text || '')); assistantMood = 'talking'; assistantBadge(); return update('Reading your summary. Native TTS may need build 4.'); }
+  if (a.kind === 'speak') { const text = assistantTurns.filter(x => x.role === 'assistant' && x !== progress).at(-1)?.text || ''; try { if (!N.real) throw Error(); await N.call('speak', {text}); } catch { if (!window.speechSynthesis) return update('Speech is unavailable here.'); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } assistantMood = 'talking'; assistantBadge(); return update('Reading your summary.'); }
+  if (a.kind === 'remind' && N.real) { try { await N.call('remind', a.args); return update('Reminder set on this phone.'); } catch (e) { if (!/unknown op/i.test(e.message)) return update(e.message); } }
   if (a.kind === 'broadcast') { let ok = 0; for (const sessionId of a.args.ids) { const id = await command('send', {sessionId,text:'Please use Codex for bulk work to save Claude usage.'}); const r = id && await waitResult(id); if (r && !r.code) ok++; } return update(`Sent to ${ok} of ${a.args.ids.length} windows.`); }
   if (a.kind === 'playtest') { let port = a.args.port; if (!port) { update('Starting playtest…'); const id = await command('startdev', {project:a.args.project}); const r = id && await waitResult(id, 40000); if (!r || r.code) return update(r?.out || 'The dev server did not answer.'); try { port = JSON.parse(r.out).port; } catch {} } if (!port) return update('I could not find the playtest port.'); update(`Port ${port} is up… opening.`); return openLocal(port, `${a.args.project} playtest`); }
   if (a.kind === 'openlocal') { update('Opening the site…'); return openLocal(a.args.port, a.label); }
@@ -1025,8 +1028,7 @@ function worldUpdate() {
   $('#wCount').textContent = fmt(sh.reduce((a, p) => a + (p.n || 1), 0));
   $('#wNow').textContent = fmt(sh.reduce((a, p) => a + (p.h1 || 0), 0));
   $('#wPlaces').textContent = fmt(new Set(sh.map(p => p.g + p.place)).size);
-  const untracked = (S?.games || []).filter(g => !tracked.includes(g.id)).map(g => g.name);
-  $('#wnote').textContent = !P.length ? (S?.geo?.note || (S?.geo ? 'No player places in the last 7 days yet.' : 'Waiting for the Mac to send player places…')) : untracked.length ? untracked.join(', ') + ': no places tracked yet' : '';
+  $('#wnote').textContent = !P.length ? (S?.geo?.note || (S?.geo ? 'No player places in the last 7 days yet.' : 'Waiting for the Mac to send player places…')) : '';
   const key = JSON.stringify(P) + [...wFilter].join();
   if (!globe) startGlobe().then(() => { globeKey = ''; worldUpdate(); }).catch(e => { $('#wnote').textContent = 'Globe could not start: ' + e.message; });
   else { if (key !== globeKey) { globeKey = key; globe.set(P); } globe.run(); }
@@ -1084,10 +1086,11 @@ async function startGlobe() {
   // Start facing the most recent player, tilted so the north shows.
   const first = (S?.geo?.points || []).slice().sort((a, b) => (a.m ?? 1e9) - (b.m ?? 1e9))[0];
   let ry = first ? -first.lon * Math.PI / 180 : 100 * Math.PI / 180, rx = .42, vy = 0, vx = 0, drag = null, moved = 0, running = false, last = 0;
-  cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; moved = 0; vy = vx = 0; cv.setPointerCapture(e.pointerId); });
+  let swipeStart = null;
+  cv.addEventListener('pointerdown', e => { swipeStart = { x: e.clientX, y: e.clientY }; drag = { x: e.clientX, y: e.clientY }; moved = 0; vy = vx = 0; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; moved += Math.abs(dx) + Math.abs(dy);
     vy = dx * .006; vx = dy * .004; ry += vy; rx = Math.max(-.9, Math.min(.9, rx + vx)); drag = { x: e.clientX, y: e.clientY }; });
-  cv.addEventListener('pointerup', e => { const was = drag; drag = null; if (was && moved < 8) { if (!$('#world').classList.contains('expanded')) { $('#world').classList.add('expanded'); size(); } else pickAt(e.clientX, e.clientY); } });
+  cv.addEventListener('pointerup', e => { const was = drag; drag = null; if ($('#world').classList.contains('expanded') && swipeStart && e.clientY - swipeStart.y > 100 && Math.abs(e.clientX - swipeStart.x) < 65) { $('#world').classList.remove('expanded'); size(); return; } if (was && moved < 8) { if (!$('#world').classList.contains('expanded')) { $('#world').classList.add('expanded'); size(); } else pickAt(e.clientX, e.clientY); } });
   cv.addEventListener('pointercancel', () => { drag = null; });
   function pickAt(x, y) {
     const r = cv.getBoundingClientRect(), v = new T.Vector3(); let best = -1, bd = 28;
@@ -1116,18 +1119,30 @@ async function startGlobe() {
 // Visitors: all identifiers and activity have already been reduced on the Mac.
 let visitorGame = 'all', visitorQuery = '';
 const vPlace = v => [v.city, v.country].filter(Boolean).join(', ') || 'Unknown place';
+function visitorRow(v) {
+  return `<button class="visitor-row" data-visitor="${esc(v.game+'|'+v.id)}"><span><b>${esc(v.name)}</b><small>${esc(gInfo(v.game).name)} · ${esc(vPlace(v))}${v.source?' · '+esc(v.source):''}</small></span><span>${v.lastSeen?ago(v.lastSeen):''} ›</span></button>`;
+}
 function visitorsRender() {
-  const data=S?.visitors, el=$('#visitors-content'); if (!el) return;
-  const recent=(data?.recent||[]).filter(v=>(visitorGame==='all'||v.game===visitorGame) && [v.name,v.city,v.country,v.platform,v.source,gInfo(v.game).name].some(x=>String(x||'').toLowerCase().includes(visitorQuery.toLowerCase())));
-  const row=v=>`<button class="visitor-row" data-visitor="${esc(v.game+'|'+v.id)}"><span><b>${esc(v.name)}</b><small>${esc(gInfo(v.game).name)} · ${esc(vPlace(v))}${v.platform?' · '+esc(v.platform):''}${v.source?' · '+esc(v.source):''}</small></span><span>${v.lastSeen?ago(v.lastSeen):''} ›</span></button>`;
-  const bars=(items)=>items?.length ? items.map(x=>`<div class="visitor-stat"><span>${esc(x.name)}</span><b>${fmt(x.count)}</b></div>`).join('') : '<p class="visitor-empty">No data yet.</p>';
-  const nr=data?.newReturning;
-  el.innerHTML=`<div class="visitor-section"><div class="sec"><span>Live now · last 5 min</span></div>${(data?.liveNow||[]).map(x=>`<div class="visitor-stat"><span>${esc(gInfo(x.game).name)}</span><b>${x.count==null?'—':fmt(x.count)}</b></div>${(x.list||[]).map(row).join('')}${x.note?`<small class="visitor-empty">${esc(x.note)}</small>`:''}`).join('') || '<p class="visitor-empty">Waiting for the Mac…</p>'}</div>
-  <div class="visitor-section"><div class="sec"><span>Recent visitors · 7 days</span></div><input id="visitor-search" type="search" placeholder="Search visitors, places, sources" value="${esc(visitorQuery)}" aria-label="Search visitors"><div class="chips">${[{id:'all',name:'All'},...(S?.games||[])].map(g=>`<button class="chip ${visitorGame===g.id?'on':''}" data-vgame="${esc(g.id)}">${esc(g.name)}</button>`).join('')}</div>${recent.map(row).join('') || '<p class="visitor-empty">No visitors found.</p>'}</div>
-  <div class="visitor-section"><div class="sec"><span>Top players</span></div>${(data?.topPlayers||[]).map(row).join('') || '<p class="visitor-empty">No data yet.</p>'}</div>
-  <div class="visitor-section"><div class="sec"><span>New vs returning · 7 days</span></div>${nr?bars([{name:'New',count:nr.new},{name:'Returning',count:nr.returning},{name:'Unknown',count:nr.unknown}]):'<p class="visitor-empty">No data yet.</p>'}</div>
-  <div class="visitor-section"><div class="sec"><span>Sources</span></div>${bars(data?.sources)}</div><div class="visitor-section"><div class="sec"><span>Countries</span></div>${bars(data?.countries)}</div>`;
-  $('#visitor-search').addEventListener('input',e=>{ const pos=e.target.selectionStart; visitorQuery=e.target.value; visitorsRender(); const input=$('#visitor-search'); input.focus(); input.setSelectionRange(pos,pos); });
+  const data = S?.visitors, el = $('#visitors-content'); if (!el) return;
+  const live = (data?.liveNow || []).filter(x => x.count != null);
+  const today = (S?.games || []).map(g => g.players?.today).filter(n => n != null);
+  const countries = new Set(wPoints().map(p => p.cc).filter(Boolean));
+  el.innerHTML = `<div class="visitor-overview"><div><b>${live.length ? fmt(live.reduce((n,x)=>n+x.count,0)) : '—'}</b><span>LIVE NOW</span></div><div><b>${today.length ? fmt(today.reduce((a,b)=>a+b,0)) : '—'}</b><span>TODAY</span></div><div><b>${countries.size || '—'}</b><span>COUNTRIES · 7D</span></div></div>
+  <div class="visitor-links"><button data-vlist="visitors">Visitor sheets <span>›</span></button><button data-vlist="countries">Countries <span>›</span></button><button data-vlist="sources">Sources <span>›</span></button></div>`;
+}
+function visitorList(kind) {
+  const data = S?.visitors || {};
+  const bars = items => items.length ? items.map(x=>`<div class="visitor-stat"><span>${esc(x.name)}</span><b>${fmt(x.count)}</b></div>`).join('') : '<p class="visitor-empty">No data yet.</p>';
+  if (kind === 'visitors') {
+    const live = (data.liveNow || []).map(x => `<div class="visitor-stat"><span>${esc(gInfo(x.game).name)}</span><b>${x.count == null ? '—' : fmt(x.count)}</b></div>${x.note ? `<p class="visitor-empty">${esc(x.note)}</p>` : ''}`).join('');
+    sheet(`<h2>Visitors</h2><div class="sec"><span>Live now · last 5 min</span></div>${live}<div class="sec"><span>Recent · 7 days</span></div>${(data.recent || []).map(visitorRow).join('') || '<p class="visitor-empty">No visitor details yet.</p>'}`);
+  } else if (kind === 'countries') {
+    const m = new Map(); for (const p of wPoints()) if (p.cc) m.set(p.cc, (m.get(p.cc)||0) + (p.n||0));
+    sheet(`<h2>Countries · 7 days</h2>${bars([...m].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count))}`);
+  } else {
+    const m = new Map(); for (const g of S?.games || []) for (const [name,count] of Object.entries(g.players?.sources || {})) m.set(name,(m.get(name)||0)+count);
+    sheet(`<h2>Sources · today</h2>${bars([...m].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count))}`);
+  }
 }
 function visitorSheet(key) {
   const d=S?.visitors; const v=[...(d?.recent||[]),...(d?.topPlayers||[]),...(d?.liveNow||[]).flatMap(x=>x.list||[])].find(v=>v.game+'|'+v.id===key); if(!v)return;
@@ -1224,7 +1239,7 @@ document.addEventListener('visibilitychange', () => {
 // ------------------------------------------------------------ start
 async function start() {
   const st = await N.call('status').catch(() => ({ paired: false }));
-  if (new URLSearchParams(location.search).has('demo')) return import('./cloud.js').then(m => m.startCloud(true));
+  if (new URLSearchParams(location.search).has('demo') && !window.__dashboardNativeDemo) return import('./cloud.js').then(m => m.startCloud(true));
   const cloudStatus = await fetch('/api/cloud/status').then(r => r.json()).catch(() => null);
   if (!new URLSearchParams(location.search).has('mac') && cloudStatus && !cloudStatus.macConnected) return import('./cloud.js').then(m => m.startCloud(false));
   if (!st.paired) {
@@ -1287,3 +1302,7 @@ function demoState() {
     geo: { days: 7, at: now, points: [['sky-racer', 39.5, -98.4, 'United States', 'US', 140, 1, 9, 0], ['sky-racer', 23.6, -102.5, 'Mexico', 'MX', 22, 90, 0, 0], ['sky-racer', 51.2, 10.4, 'Germany', 'DE', 9, 600, 0, 0], ['sky-racer', 22, 79, 'India', 'IN', 15, 3000, 0, 0], ['tiny-tavern', 34.05, -118.24, 'Los Angeles', 'US', 31, 4, 3, 1], ['tiny-tavern', 41.88, -87.63, 'Chicago', 'US', 12, 200, 0, 1], ['tiny-tavern', 40.71, -74.0, 'New York', 'US', 18, 40, 2, 1], ['tiny-tavern', 51.5, -0.12, 'London', 'GB', 8, 1300, 0, 1], ['tiny-tavern', 14.6, 121.0, 'Manila', 'PH', 6, 8000, 0, 1], ['tiny-tavern', 43.65, -79.38, 'Toronto', 'CA', 5, 600, 0, 1]].map(([g, lat, lon, place, cc, n, m, h1, exact]) => ({ g, lat, lon, place, cc, n, m, h1, exact: !!exact })) },
     summary: { lines: ['<b>1,284 players</b> so far, up 18% on this time yesterday.', 'Sky Racer push 12.2 went live at 3:10 PM.', '<b>$27</b> from 5 sales.'] } };
 }
+
+let globeSwipeY = null;
+$('#globe-close').addEventListener('touchstart', e => { globeSwipeY = e.touches[0].clientY; }, { passive: true });
+$('#globe-close').addEventListener('touchend', e => { if (globeSwipeY != null && e.changedTouches[0].clientY - globeSwipeY > 60) { $('#world').classList.remove('expanded'); globe?.resize(); } globeSwipeY = null; }, { passive: true });

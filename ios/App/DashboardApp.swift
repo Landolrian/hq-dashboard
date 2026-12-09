@@ -7,17 +7,27 @@ import WidgetKit
 struct DashboardApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var lock = Lock()
+    @StateObject var workspaces = Workspaces.shared
     @Environment(\.scenePhase) var phase
 
     var body: some Scene {
         WindowGroup {
             ZStack {
                 Color(red: 7/255, green: 8/255, blue: 12/255).ignoresSafeArea()
-                WebShell().ignoresSafeArea()
+                if let workspace = workspaces.active {
+                    WebShell(workspace: workspace).id(workspace.id).ignoresSafeArea()
+                    VStack { HStack { Spacer(); Button { workspaces.showingSettings = true } label: { Image(systemName: "square.grid.2x2").padding(10).background(.black.opacity(0.7)).clipShape(Circle()) }.accessibilityLabel("Workspace settings") }; Spacer() }.padding(.trailing, 12).padding(.top, 4)
+                } else { PairView(store: workspaces) }
                 if lock.locked { LockView(lock: lock) }
             }
             .preferredColorScheme(.dark)
             .onAppear { lock.unlock() }
+            .sheet(isPresented: $workspaces.showingSettings) { WorkspaceSettings(store: workspaces) }
+            .onOpenURL { url in
+                guard url.scheme?.lowercased() == "hq", url.host?.lowercased() == "pair" else { return }
+                workspaces.incomingCode = url.absoluteString
+                if workspaces.active != nil { workspaces.showingSettings = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { workspaces.showingSettings = true } }
+            }
         }
         .onChange(of: phase) { _, p in
             if p == .background { lock.leftAt = Date() }
@@ -107,7 +117,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         #else
         let sandbox = false
         #endif
-        guard let r = Keys.request("/api/push/register", method: "POST", body: ["token": Keys.hex(token), "sandbox": sandbox]) else { return }
+        guard Workspaces.shared.active?.kind == "mac", let r = Keys.request("/api/push/register", method: "POST", body: ["token": Keys.hex(token), "sandbox": sandbox]) else { return }
         URLSession.shared.dataTask(with: r).resume()
     }
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
@@ -122,7 +132,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let info = r.notification.request.content.userInfo
         guard let target = info["target"] as? [String: Any] else { return }
         if r.actionIdentifier == "YES" {
-            guard info["kind"] as? String == "waiting", let win = target["win"] as? String, !win.isEmpty else { return }
+            guard Workspaces.shared.active?.kind == "mac", info["kind"] as? String == "waiting", let win = target["win"] as? String, !win.isEmpty else { return }
             let task = Task {
                 guard let (_, body) = try? Keys.signedCommand(kind: "answer", args: ["win": win, "answer": "yes"]),
                       let request = Keys.request("/api/cmd", method: "POST", body: body) else { return }

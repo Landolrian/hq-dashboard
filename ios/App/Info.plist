@@ -16,7 +16,8 @@
   <key>DashWorkerURL</key><string>$(DASH_WORKER_URL)</string>
   <key>DashKeychainGroup</key><string>$(AppIdentifierPrefix)$(DASH_BUNDLE).shared</string>
   <key>NSFaceIDUsageDescription</key><string>Face ID keeps your dashboard and Mac controls locked.</string>
-  <key>NSCameraUsageDescription</key><string>Take a photo to send to a Claude window.</string>
+  <key>NSCameraUsageDescription</key><string>Scan a worker pairing code or take a photo to send to a Claude window.</string>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>hq</string></array></dict></array>
   <key>NSPhotoLibraryUsageDescription</key><string>Pick screenshots and photos to send to a Claude window.</string>
   <key>NSMicrophoneUsageDescription</key><string>The mic button turns what you say into text for the terminal or a reply.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Speech is turned into text so you can talk instead of type.</string>
