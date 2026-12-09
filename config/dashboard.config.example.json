@@ -1,0 +1,203 @@
+{
+  "_readme": "Start with SETUP_FOR_AGENTS.md. Replace example settings with your own. Keep secrets in private files outside the repo.",
+  "appName": "Dashboard",
+  "ownerFirstName": "Your name",
+  "bundleId": "com.example.dashboard",
+  "appGroup": "group.com.example.dashboard",
+  "appleTeamId": "YOURTEAMID",
+  "appStoreConnect": {
+    "apiKeyId": "YOURKEYID",
+    "issuerId": "your-issuer-id",
+    "apiKeyFile": "~/.appstoreconnect/private_keys/AuthKey_YOURKEYID.p8",
+    "testflightApps": [
+      {
+        "name": "Dashboard",
+        "bundleId": "com.example.dashboard"
+      },
+      {
+        "name": "My Game",
+        "bundleId": "com.example.mygame"
+      }
+    ]
+  },
+  "worker": {
+    "name": "phone-dashboard",
+    "url": "https://phone-dashboard.YOUR-SUBDOMAIN.workers.dev"
+  },
+  "games": [
+    {
+      "id": "my-game",
+      "name": "My Game",
+      "color": "#5ad1ff",
+      "site": "https://mygame.example",
+      "adapter": {
+        "type": "custom-admin-api",
+        "base": "https://mygame.example",
+        "keyFile": "~/.hq/admin-key.txt",
+        "notesKeyFile": "~/.hq/notes-key.txt",
+        "releaseTagsRepo": "~/Projects/my-game",
+        "releaseTagPrefix": "release-push"
+      },
+      "extraSources": [
+        {
+          "type": "rundot",
+          "label": "RUN",
+          "gameId": "YOUR_GAME_ID",
+          "cwd": "~/Projects/my-game",
+          "query": "daily_activity_30d"
+        }
+      ]
+    },
+    {
+      "id": "second-game",
+      "name": "Second Game",
+      "color": "#ff5a7a",
+      "site": "https://second-game.example",
+      "adapter": {
+        "type": "supabase-visits",
+        "envFile": "~/Projects/second-game/.env.local",
+        "table": "visitor_events",
+        "visitorColumn": "visitor",
+        "timeColumn": "at"
+      }
+    },
+    {
+      "id": "third-game",
+      "name": "Third Game",
+      "color": "#ffb547",
+      "site": "https://third-game.example",
+      "adapter": {
+        "type": "none",
+        "note": "no tracking yet"
+      }
+    }
+  ],
+  "stripe": {
+    "_note": "Read-only restricted key (rk_live_...) in this file on the Mac. Empty = the money shows 'not connected'.",
+    "keyFile": "~/.phone-dashboard/keys/stripe-readonly.txt",
+    "gameByDescriptionWord": {
+      "my game": "my-game",
+      "my-game": "my-game",
+      "second game": "second-game",
+      "second-game": "second-game",
+      "third game": "third-game",
+      "third-game": "third-game"
+    },
+    "defaultGame": "my-game"
+  },
+  "windows": {
+    "terminalApp": "iTerm2",
+    "sessionBoardDir": "~/.claude/session-board",
+    "newWindowCommand": "claude",
+    "projects": {
+      "My Game": "~/Projects/my-game",
+      "Second Game": "~/Projects/second-game",
+      "Third Game": "~/Projects/third-game",
+      "Dashboard": "~/Projects/phone-dashboard",
+      "Home": "~"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "deploy-my-game",
+      "label": "Deploy My Game",
+      "confirm": "normal",
+      "type": "message",
+      "toWindowJob": "Lead",
+      "toProject": "My Game",
+      "text": "Please deploy the next release when it is ready and tell me when it is live.",
+      "short": "Deploy My Game",
+      "icon": "rocket",
+      "explain": "Asks the project lead to deploy the next release."
+    },
+    {
+      "id": "testflight",
+      "label": "Send build to TestFlight",
+      "confirm": "normal",
+      "type": "message",
+      "toWindowJob": "Lead",
+      "toProject": "My Game",
+      "text": "Please upload the latest build to TestFlight and tell me when it is ready.",
+      "short": "TestFlight",
+      "icon": "plane",
+      "explain": "Asks the project lead to upload the latest build to TestFlight."
+    },
+    {
+      "id": "wake",
+      "label": "Wake agents",
+      "confirm": "normal",
+      "type": "wake",
+      "text": "Please check in. If you are waiting on nothing, keep going with your job; if you need me, say so in one line.",
+      "short": "Wake windows",
+      "icon": "sun",
+      "explain": "Nudges every idle Claude window to keep going or say what it needs."
+    },
+    {
+      "id": "refresh",
+      "label": "Check sites and refresh numbers",
+      "short": "Refresh all",
+      "icon": "refresh",
+      "confirm": "none",
+      "type": "refresh",
+      "explain": "Checks every site and pulls fresh numbers now."
+    },
+    {
+      "id": "awake",
+      "label": "Keep the Mac awake",
+      "short": "Keep awake",
+      "icon": "coffee",
+      "confirm": "normal",
+      "type": "awake",
+      "explain": "Stops the Mac from sleeping for the hours you pick."
+    },
+    {
+      "id": "lock",
+      "label": "Lock the Mac screen",
+      "short": "Lock Mac",
+      "icon": "lock",
+      "confirm": "normal",
+      "type": "lock",
+      "explain": "Turns the Mac screen off and locks it. Windows keep running."
+    },
+    {
+      "id": "restart",
+      "label": "Restart the Mac helper",
+      "short": "Restart helper",
+      "icon": "restart",
+      "confirm": "normal",
+      "type": "restart",
+      "explain": "Restarts the small program on the Mac that talks to this app. Back in a few seconds."
+    },
+    {
+      "id": "stop-all",
+      "label": "Stop all windows",
+      "confirm": "red",
+      "type": "stop-all",
+      "short": "Stop all",
+      "icon": "stop",
+      "explain": "Presses Esc in every Claude window. Work in progress stops."
+    },
+    {
+      "id": "kill",
+      "label": "Turn phone control off",
+      "short": "Phone control off",
+      "icon": "power",
+      "confirm": "red",
+      "type": "kill",
+      "explain": "The Mac stops taking commands from this phone. Numbers still show. To turn it back on you must delete ~/.phone-dashboard/REMOTE_OFF on the Mac."
+    }
+  ],
+  "alerts": {
+    "usageWeeklyTokensHigh": 12000000000,
+    "siteDownAfterFails": 2
+  },
+  "poll": {
+    "fastSeconds": 6,
+    "statsSeconds": 300,
+    "usageSeconds": 600,
+    "testflightSeconds": 1800
+  },
+  "_devNote": "Project names match windows.projects. startdev uses devCommands or the npm dev script; devPorts helps identify an existing server.",
+  "devCommands": {},
+  "devPorts": {}
+}

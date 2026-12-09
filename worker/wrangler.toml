@@ -1,0 +1,30 @@
+# Phone dashboard mailbox. Name/URL come from config/dashboard.config.json (worker.name).
+name = "phone-dashboard"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "../web"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/t.js", "/mcp", "/mcp/*"]
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox"]
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+BUNDLE_ID = "com.example.dashboard"
+APNS_TEAM_ID = "YOURTEAMID"
+OWNER_TZ = "UTC"
+DEFAULT_GAME = "mygame"
+GAME_WORDS = "{}"
+GAME_NAMES = "{}"
+# Secrets (wrangler secret put): STRIPE_WEBHOOK_SECRET (sale alerts even when the Mac is off),: MAC_TOKEN, and later APNS_KEY_P8 + APNS_KEY_ID

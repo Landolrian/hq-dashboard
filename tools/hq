@@ -1,0 +1,21 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const root = path.dirname(path.dirname(realpathSync(process.argv[1])));
+const { localSites } = await import(pathToFileURL(path.join(root, 'mac-helper/local-sites.mjs')));
+const [op, input, ...words] = process.argv.slice(2);
+if (op === 'list') {
+  for (const s of await localSites(true)) console.log(`${s.port}\t${s.proc}\t${s.project}${s.title ? '\t' + s.title : ''}`);
+} else if (op === 'show') {
+  const title = words.join(' ').trim();
+  if (!title || /^(?:test(?:\s+alert)?|relay\s+test|this site)$/i.test(title)) { console.error('Provide a descriptive page title.'); process.exit(1); }
+  const port = Number(input); if (!Number.isInteger(port) || !(await localSites(true)).some(s => s.port === port)) { console.error('Port is not a listening local site.'); process.exit(1); }
+  const dir = path.join(os.homedir(), '.phone-dashboard', 'show'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const id = crypto.randomUUID(), tmp = path.join(dir, id + '.tmp'), dest = path.join(dir, id + '.json');
+  fs.writeFileSync(tmp, JSON.stringify({ port, title: title.slice(0, 100) }), { mode: 0o600 }); fs.renameSync(tmp, dest);
+  console.log(`Show request queued for localhost:${port}.`);
+} else { console.error('Usage: hq list | hq show <port> <title>'); process.exitCode = 1; }

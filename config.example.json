@@ -1,0 +1,11 @@
+{
+  "appName": "Dashboard",
+  "ownerFirstName": "Owner",
+  "bundleId": "com.example.hq",
+  "appGroup": "group.com.example.hq",
+  "appleTeamId": "YOUR_APPLE_TEAM_ID",
+  "worker": {"name": "my-dashboard", "url": "https://YOUR-WORKER.workers.dev"},
+  "games": [],
+  "showSupportLink": false,
+  "supportUrl": ""
+}

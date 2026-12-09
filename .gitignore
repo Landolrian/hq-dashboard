@@ -1,0 +1,9 @@
+node_modules/
+ios/Dashboard.xcodeproj/
+ios/build/
+tmp/
+*.p8
+*.key
+.env*
+.wrangler/
+.DS_Store

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>Dashboard</title>
+<meta name="theme-color" content="#07110c">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="glow"></div>
+<script>window.onerror=function(m,u,l){var d=document.getElementById("view");if(d&&!d.innerHTML)d.innerHTML="<p style=\"color:#ff4d5e;padding:80px 22px;font:14px monospace\">Screen error: "+m+" (line "+l+")</p>"};</script>
+<main id="view"></main>
+<section id="world" hidden>
+  <div class="whead">
+    <div class="strip"><span class="live">Live</span><span><b>HQ</b>://visitors</span><span>7 days</span></div>
+    <div class="stat2"><span><b id="wCount">0</b> players</span><span><b id="wNow">0</b> in the last hour</span><span><b id="wPlaces">0</b> places</span></div>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div class="globe-wrap" id="globe-wrap"><button id="globe-close" aria-label="Close globe">× Close</button><canvas id="globe"></canvas><button id="globe-expand" aria-label="Expand globe">⤢ Expand globe</button>
+  <div class="wnote" id="wnote"></div>
+  <div class="legend"><span class="ramp">days ago <span></span> now</span><span>drag to spin · tap a dot</span></div>
+  <div class="pick" id="pick"></div></div>
+  <div id="visitors-content"></div>
+</section>
+<nav id="tabs">
+  <button data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/></svg><span>Home</span></button>
+  <button data-tab="world"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17"/></svg><span>Visitors</span></button>
+  <button id="mic" aria-label="Open assistant; hold to talk"></button>
+  <button data-tab="terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12 18h7"/></svg><span>Terminal</span></button>
+  <button data-tab="usage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 12V3a9 9 0 0 1 9 9z" fill="currentColor" stroke="none"/></svg><span>Usage</span></button>
+</nav>
+<div id="sheet" hidden><div class="scrim"></div><div class="panel"></div></div>
+<div id="toast" hidden></div>
+<div id="boot" hidden><div class="flash"></div><div id="bootFaceBox"></div><div class="lines" id="bootLines"></div><div class="skip">tap to skip</div></div>
+<div id="crt"></div>
+<script src="vendor/land.js"></script>
+<script src="assistant.js"></script>
+<script src="app.js"></script>
+</body></html>
