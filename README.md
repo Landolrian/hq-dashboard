@@ -37,7 +37,7 @@ My setup: [tell it: Mac / Windows / iPad only], my games are on [website / RUN /
 |---|---|
 | Just a phone/iPad | Stats, visitors + globe, sales, site alerts, assistant (cloud mode) |
 | A Mac | Everything above + phone control of your terminals, Claude/Codex usage, open your localhost sites on your phone |
-| Windows | Stats now · terminal control **coming soon** |
+| Windows | Stats now · terminal control: early, untested preview in [win-helper/](win-helper/README.md) |
 
 Tracking is privacy-friendly: no IP addresses stored, approximate city only.
 
