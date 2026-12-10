@@ -85,7 +85,7 @@ try { S = JSON.parse(localStorage.lastState || 'null'); } catch { S = null; }
 async function api(path, method = 'GET', body) {
   const r = await N.call('api', { path, method, body });
   if (r.status === 401) throw Object.assign(new Error('not paired'), { unpaired: true });
-  if (r.status >= 400) throw new Error(r.data?.error || 'HTTP ' + r.status);
+  if (r.status >= 400) throw Object.assign(new Error(r.data?.error || 'HTTP ' + r.status), { status: r.status });
   return r.data;
 }
 let loadErr = null;
@@ -597,8 +597,8 @@ function newWindowSheet() {
   const syncCmd = () => { const c = $('#nwcmd').value.trim(); document.querySelectorAll('[data-nc]').forEach(x => x.classList.toggle('on', x.dataset.nc === c)); $('.tprompt.nw').style.display = /^claude\b/.test(c) ? '' : 'none'; };
   document.querySelectorAll('[data-nc]').forEach(b => b.onclick = () => { $('#nwcmd').value = b.dataset.nc; syncCmd(); });
   $('#nwcmd').oninput = syncCmd;
-  $('#nwgo').onclick = async () => { const cmd = $('#nwcmd').value.trim(), claude = /^claude\b/.test(cmd), text = claude ? $('#nwtext').value.trim() : '', ids = claude ? await uploadAll('nwtext') : []; if (ids === null) return;
-    const sent = await command('newwindow', { project: pick.name, ...(pick.dir ? { dir: pick.dir } : {}), cmd, text, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Opening ' + (cmd || 'a shell') + ' in ' + pick.name + '…' }); if (sent) { pics.nwtext = []; closeSheet(); } };
+  $('#nwgo').onclick = async () => { const cmd = $('#nwcmd').value.trim(), claude = /^claude\b/.test(cmd), text = claude ? $('#nwtext').value.trim() : '';
+    const sent = claude ? await pictureCommand('nwtext', 'newwindow', { project: pick.name, ...(pick.dir ? { dir: pick.dir } : {}), cmd, text }, () => $('#nwgo')?.click()) : await command('newwindow', { project: pick.name, ...(pick.dir ? { dir: pick.dir } : {}), cmd, text }); if (sent) { pics.nwtext = []; closeSheet(); } };
   sheet.voiceTarget = '#nwtext';
 }
 function quickAction(id) {
@@ -728,8 +728,9 @@ document.addEventListener('click', e => {
     return command('key', { sessionId: w.sessionId, letter: w.letter, key: d.key }, { okText: b.textContent.trim().replace(/^❯\s*/, '') + ' → ' + w.letter });
   }
   if (d.say) { const inSheet = !!b.closest('#sheet'), w = inSheet ? (S?.windows || []).find(x => x.sessionId === sheet.win) : curWin(); if (w) command('send', { sessionId: w.sessionId, letter: w.letter, text: d.say }, { okText: 'Sent to ' + w.letter }); if (inSheet) closeSheet(); return; }
+  if (d.picretry) { const fn = picErrors[d.picretry]?.retry; if (fn) return fn(); }
   if (d.attach) return pickPics(d.attach);
-  if (d.unpic) { const [id, i] = d.unpic.split(':'); pics[id]?.splice(+i, 1); return redrawThumbs(id); }
+  if (d.unpic) { const [id, i] = d.unpic.split(':'); if (!picBusy.has(id) && !picPending[id]) pics[id]?.splice(+i, 1); return redrawThumbs(id); }
   if (d.sendNow) return offerSendNow();
   if (d.send) return d.send === 'tin' ? sendTerm() : sendSheet();
   if (d.ac) { const t = $('#' + d.for); t.value = d.ac + ' '; t.focus(); $('#' + d.for + '-ac').hidden = true; return; }
@@ -780,58 +781,80 @@ document.addEventListener('focusout', e => { if (e.target.id === 'tin' && render
 document.addEventListener('keydown', e => { if ((e.target.id === 'tin' || e.target.id === 'rtext') && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.id === 'tin' ? sendTerm() : sendSheet(); } });
 async function sendSheet() {
   const t = $('#rtext')?.value.trim(), w = (S?.windows || []).find(x => x.sessionId === sheet.win); if ((!t && !pics.rtext?.length) || !w) return;
-  const ids = await uploadAll('rtext'); if (ids === null) return;
-  const sent = await command('send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(ids.length ? { attach: ids } : {}) }, { okText: 'Sent to ' + w.letter }); if (sent) { pics.rtext = []; closeSheet(); }
+  const sent = await pictureCommand('rtext', 'send', { sessionId: w.sessionId, letter: w.letter, text: t }, () => sendSheet()); if (sent) closeSheet();
 }
 
 // ------------------------------------------------------------ pictures (screenshots) for Claude
-// Picked on the phone, shrunk to 2000 px JPEG, uploaded to the mailbox when sent; the Mac saves them and types their paths.
-const pics = {};
+// Pictures stay in the composer until the Mac confirms delivery.
+const pics = {}, picErrors = {}, picBusy = new Set(), picPending = {};
 function thumbs(id) {
-  const a = pics[id] || []; if (!a.length) return '';
-  return `<div class="thumbs">${a.map((p, i) => `<span class="th"><img src="${p.url}" alt=""><button data-unpic="${id}:${i}" aria-label="Remove picture">×</button></span>`).join('')}</div>`;
+  const a = pics[id] || [], err = picErrors[id];
+  return (a.length ? `<div class="thumbs">${a.map((p, i) => `<span class="th"><img src="${p.url}" alt=""><button data-unpic="${id}:${i}" aria-label="Remove picture">×</button></span>`).join('')}</div>` : '') + (err ? `<div class="pic-error" role="alert">${esc(err.message)} <button data-picretry="${id}">Retry</button></div>` : '');
 }
 function redrawThumbs(id) {
   const box = $('#' + id)?.closest('.tprompt'); if (!box) return;
-  box.querySelector('.thumbs')?.remove(); box.insertAdjacentHTML('afterbegin', thumbs(id));
+  box.querySelector('.thumbs')?.remove(); box.querySelector('.pic-error')?.remove(); box.insertAdjacentHTML('afterbegin', thumbs(id));
 }
-function shrink(file) {
-  return new Promise((res, rej) => {
-    const url = URL.createObjectURL(file), img = new Image();
-    const fail = () => { URL.revokeObjectURL(url); rej(new Error('Could not convert this picture. Try a JPEG or PNG.')); };
-    img.onload = () => {
-      try {
-        const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-        const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-        const ctx = c.getContext('2d'); if (!ctx || !c.width || !c.height) throw Error('canvas');
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        const d = c.toDataURL('image/jpeg', 0.8);
-        if (!d.startsWith('data:image/jpeg;base64,') || d.length > 11_200_000) throw Error('encoding');
-        URL.revokeObjectURL(url); res({ url: d, data: d.slice(d.indexOf(',') + 1) });
-      } catch { fail(); }
-    };
-    img.onerror = fail; img.src = url;
-  });
+function picError(id, message, retry) { picErrors[id] = { message, retry }; redrawThumbs(id); }
+function clearPicError(id) { delete picErrors[id]; redrawThumbs(id); }
+const fileData = file => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(Error('read')); r.readAsDataURL(file); });
+async function shrink(file) {
+  let bitmap, objectURL;
+  try {
+    if (window.createImageBitmap) { try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch {} }
+    if (!bitmap) { objectURL = URL.createObjectURL(file); bitmap = await new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = objectURL; }); }
+    const width = bitmap.width || bitmap.naturalWidth, height = bitmap.height || bitmap.naturalHeight;
+    if (!width || !height) throw Error('dimensions');
+    const k = Math.min(1, 1600 / Math.max(width, height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(width * k)); c.height = Math.max(1, Math.round(height * k));
+    const ctx = c.getContext('2d', { willReadFrequently: true }); if (!ctx) throw Error('canvas');
+    ctx.drawImage(bitmap, 0, 0, c.width, c.height);
+    // An empty (transparent) canvas indicates a failed draw. Black photographs remain valid.
+    const pixels = ctx.getImageData(0, 0, c.width, c.height).data; let visible = false;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) { visible = true; break; }
+    if (!visible) throw Error('blank canvas');
+    const url = file.size < 1.5 * 1024 * 1024 && /^(image\/jpeg|image\/png)$/.test(file.type) ? await fileData(file) : c.toDataURL('image/jpeg', 0.75);
+    if (!/^data:image\/(jpeg|png);base64,/.test(url) || url.length > 11_200_000) throw Error('encoding');
+    return { url, data: url.slice(url.indexOf(',') + 1), bytes: Math.floor((url.length - url.indexOf(',') - 1) * 3 / 4) };
+  } finally { bitmap?.close?.(); if (objectURL) URL.revokeObjectURL(objectURL); }
 }
 function pickPics(id) {
+  if (picBusy.has(id) || picPending[id]) return;
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
   inp.onchange = async () => {
-    for (const f of [...inp.files].slice(0, 6)) {
-      if ((pics[id] ||= []).length >= 6) { toast('6 pictures max'); break; }
-      try { pics[id].push(await shrink(f)); } catch (e) { toast(e.message); }
-    }
-    redrawThumbs(id); haptic('light');
+    const files = [...inp.files].slice(0, 6);
+    const process = async list => { clearPicError(id); const failed = [];
+      for (const f of list) { if ((pics[id] ||= []).length >= 6) { toast('6 pictures max'); break; } try { pics[id].push(await shrink(f)); } catch { failed.push(f); } }
+      if (failed.length) picError(id, 'Picture could not be read/shrunk', () => process(failed));
+      redrawThumbs(id); haptic('light');
+    }; await process(files);
   };
   inp.click();
 }
-async function uploadAll(id) {
+async function uploadAll(id, retry) {
   const a = pics[id] || []; if (!a.length) return [];
   toast('Uploading ' + a.length + ' picture' + (a.length > 1 ? 's' : '') + '…', 8000);
+  for (const p of a) {
+    if (p.uploadId) continue;
+    try { const result = await api('/api/upload', 'POST', { data: p.data }); if (!result.id) throw Error('missing upload id'); p.uploadId = result.id; }
+    catch (e) { picError(id, `Upload failed (${e.status ? 'HTTP ' + e.status : 'network error'}, ${(p.bytes / 1048576).toFixed(2)} MB)`, retry); return null; }
+  }
+  return a.map(p => p.uploadId);
+}
+async function pictureCommand(id, kind, args, retry) {
+  if (picBusy.has(id)) return false; picBusy.add(id); clearPicError(id);
   try {
-    const ids = [];
-    for (const p of a) ids.push((await api('/api/upload', 'POST', { data: p.data })).id);
-    return ids;
-  } catch (e) { toast('Pictures not sent: ' + e.message, 4000); return null; }
+    let sent = picPending[id];
+    const ids = sent ? (pics[id] || []).map(p => p.uploadId) : await uploadAll(id, retry); if (ids === null) return false;
+    if (!sent) sent = await command(kind, { ...args, ...(ids.length ? { attach: ids } : {}) }, { okText: ids.length ? 'Waiting for the Mac…' : 'Sent to the Mac' });
+    if (!sent) { if (ids.length) picError(id, 'Mac did not pick the picture up', retry); return false; }
+    if (!ids.length) return true;
+    picPending[id] = sent;
+    const result = await waitResult(sent);
+    if (result) delete picPending[id];
+    if (!result || result.code) { if (result?.out?.includes('missing or expired')) for (const p of pics[id] || []) delete p.uploadId; const message = result?.out?.includes('Could not type the path into the window') ? 'Could not type the path into the window' : 'Mac did not pick the picture up'; picError(id, message, retry); return false; }
+    pics[id] = []; clearPicError(id); return true;
+  } finally { picBusy.delete(id); }
 }
 function grow(t) {
   if (!t?.classList?.contains('grow')) return;
@@ -863,8 +886,7 @@ async function sendTerm(now = false, target = null) {
   if (termMode === 'shell') { el.value = '';  command('shell', { cmd: t }, { okText: 'Running on the Mac…' }); }
   else {
     const w = target || curWin(); if (!w) return;
-    const ids = await uploadAll('tin'); if (ids === null) return;
-    const sent = await command('send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(now ? { interrupt: true } : {}), ...(ids.length ? { attach: ids } : {}) }, { okText: 'Sent to ' + w.letter });
+    const sent = await pictureCommand('tin', 'send', { sessionId: w.sessionId, letter: w.letter, text: t, ...(now ? { interrupt: true } : {}) }, () => sendTerm(now, w));
     if (!sent) return;
     pics.tin = [];
     const current = $('#tin'); if (curWin()?.sessionId === w.sessionId && current) current.value = '';

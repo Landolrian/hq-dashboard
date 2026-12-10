@@ -218,7 +218,7 @@ export class Mailbox {
       const head = d.slice(0, 8);
       if (!head.startsWith('/9j/') && !head.startsWith('iVBOR')) return J({ error: 'only JPEG or PNG' }, 415);
       const total = this.sql.exec('select coalesce(sum(length(data)),0) t from uploads').one().t;
-      if (total > 60_000_000) return J({ error: 'too many pictures waiting' }, 429);
+      if (total + d.length > 60_000_000) return J({ error: 'too many pictures waiting' }, 429);
       const id = crypto.randomUUID(), at = Date.now();
       for (let i = 0, n = 0; i < d.length; i += 1_000_000, n++) this.sql.exec('insert into uploads (id, n, at, data) values (?,?,?,?)', id, n, at, d.slice(i, i + 1_000_000));
       return J({ ok: true, id });

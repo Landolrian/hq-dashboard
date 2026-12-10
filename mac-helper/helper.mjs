@@ -11,6 +11,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import crypto from 'node:crypto'; import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pickupPictures, deliverPictures } from './attachments.mjs';
 import { COUNTRY, CITY } from './geo-table.mjs';
 import { localSites, openLocal, startLocalSites, configureLocalRelay } from './local-sites.mjs';
 import { alertText, questionText } from '../worker/src/alert-text.js';
@@ -279,22 +280,8 @@ end run`, w.tty]);
 // The phone uploads a JPEG to the worker; the signed command carries its id. We fetch it, save it
 // (owner-only), tell the worker to delete it, and type the file path in front of the message.
 const UPLOADS = path.join(ROOT, 'uploads');
-async function fetchUploads(ids) {
-  if (!Array.isArray(ids) || !ids.length) return [];
-  fs.mkdirSync(UPLOADS, { recursive: true, mode: 0o700 });
-  const out = [];
-  for (const id of ids.slice(0, 6)) {
-    if (!/^[a-f0-9-]{16,64}$/.test(String(id))) throw new Error('bad picture id');
-    const r = await wk('/api/mac/upload', { id });
-    if (!r.data) throw new Error('picture expired or missing');
-    const buf = Buffer.from(r.data, 'base64');
-    const ext = buf[0] === 0x89 ? '.png' : '.jpg';
-    const f = path.join(UPLOADS, new Date().toISOString().slice(0, 10) + '-' + id.slice(0, 8) + ext);
-    fs.writeFileSync(f, buf, { mode: 0o600 }); fs.chmodSync(f, 0o600);
-    out.push(f);
-  }
-  return out;
-}
+const attachmentDeps = { wk, directory: UPLOADS, log };
+const fetchUploads = ids => pickupPictures(ids, attachmentDeps);
 function cleanUploads() {
   try { for (const n of fs.readdirSync(UPLOADS)) { const f = path.join(UPLOADS, n); if (Date.now() - fs.statSync(f).mtimeMs > 7 * 864e5) fs.unlinkSync(f); } } catch {}
 }
@@ -328,8 +315,8 @@ async function handle(row) {
       case 'send': { const w = byId(args.sessionId); if (!w) throw new Error('window ' + (args.letter || '') + ' is closed');
         const files = await fetchUploads(args.attach);
         if (args.interrupt === true) { await interruptWindow(w); await sleep(400); }
-        await sendToWindow(w, [...files, String(args.text || '').slice(0, 4000)].filter(Boolean).join(' '));
-        for (const id of args.attach || []) wk('/api/mac/upload/done', { id }).catch(() => {});
+        if (files.length) await deliverPictures(args.attach, files, () => sendToWindow(w, [...files, String(args.text || '').slice(0, 4000)].filter(Boolean).join(' ')), attachmentDeps);
+        else await sendToWindow(w, String(args.text || '').slice(0, 4000));
         return done('Sent to ' + w.letter + (files.length ? ' with ' + files.length + ' picture' + (files.length > 1 ? 's' : '') : '') + '.'); }
       case 'interrupt': { const w = byId(args.sessionId); if (!w) throw new Error('window closed'); await interruptWindow(w); return done('Pressed Esc in ' + w.letter + '.'); }
       case 'key': { const w = byId(args.sessionId); if (!w) throw new Error('window closed'); const name = await pressKey(w, String(args.key)); return done('Pressed ' + name + ' in ' + w.letter + '.'); }
@@ -341,7 +328,7 @@ async function handle(row) {
       case 'startdev': return done(JSON.stringify(await startDev(args)));
       case 'remind': { const at = Number(args.at), message = String(args.text || '').slice(0, 200); if (!message || at <= Date.now() || at > Date.now() + 7 * 864e5) throw new Error('invalid reminder'); const script = 'delay ' + Math.ceil((at - Date.now()) / 1000) + '\ndisplay notification ' + JSON.stringify(message) + ' with title "Dashboard reminder"'; const p = spawn('/usr/bin/osascript', ['-e', script], { detached: true, stdio: 'ignore' }); p.unref(); return done('Reminder scheduled on the Mac.'); }
       case 'openlocal': return done(JSON.stringify(await openLocal(args.port)));
-      case 'newwindow': { const files = await fetchUploads(args.attach); const result = await newWindow(args, [...files, String(args.text || '').slice(0, 2000)].filter(Boolean).join(' ')); for (const id of args.attach || []) wk('/api/mac/upload/done', { id }).catch(() => {}); return done(result); }
+      case 'newwindow': { const files = await fetchUploads(args.attach); let result; const open = async () => { result = await newWindow(args, [...files, String(args.text || '').slice(0, 2000)].filter(Boolean).join(' ')); }; if (files.length) await deliverPictures(args.attach, files, open, attachmentDeps); else await open(); return done(result); }
       case 'action': return done(await action(args.id, ws, args.arg));
       default: throw new Error('unknown command ' + c.kind);
     }
