@@ -88,7 +88,7 @@ export class Mailbox {
     const cloudResponse = await cloud(this, req); if (cloudResponse) return cloudResponse;
 
     // ---------------- public
-    if (p === '/api/ping') return J({ ok: true, now: Date.now(), v: 6 });
+    if (p === '/api/ping') return J({ ok: true, now: Date.now(), v: 7 });
     if (p === '/api/stripe-webhook' && M === 'POST') return this.stripeWebhook(req);
     if (p === '/api/pair' && M === 'POST') {          // phone: fetch the encrypted pairing blob once
       const b = await body(); const pair = this.get('pair');
@@ -118,6 +118,12 @@ export class Mailbox {
         this.put('state', cur); this.put('macSeen', Date.now());
         if (this.get('macDownAlerted')) { this.put('macDownAlerted', false); }
         return J({ ok: true });
+      }
+      if (p === '/api/mac/detail' && M === 'POST') {   // {game, data}: the game detail screen's numbers, one slot per game
+        const b = await body(), id = String(b.game || '');
+        if (!/^[a-z0-9-]{1,32}$/.test(id) || !b.data) return J({ error: 'bad' }, 400);
+        const s = JSON.stringify(b.data); if (s.length > 1_700_000) return J({ error: 'too big' }, 413);
+        this.put('detail:' + id, b.data); return J({ ok: true });
       }
       if (p === '/api/mac/pull' && M === 'POST') {
         this.put('macSeen', Date.now());
@@ -198,6 +204,11 @@ export class Mailbox {
         if (day.day === this.today() && !m.connected) { m.connected = true; m.todayCents = day.cents; m.salesToday = day.n; }
       }
       return J({ ...s, macSeen: this.get('macSeen'), now: Date.now() });
+    }
+    if (p === '/api/detail' && M === 'GET') {
+      const id = String(new URL(req.url).searchParams.get('game') || '');
+      if (!/^[a-z0-9-]{1,32}$/.test(id)) return J({ error: 'bad' }, 400);
+      return J(this.get('detail:' + id) || { empty: true });
     }
     if (p === '/api/widget') {
       const s = this.get('state') || {};

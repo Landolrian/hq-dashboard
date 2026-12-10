@@ -36,7 +36,8 @@
         "keyFile": "~/.hq/admin-key.txt",
         "notesKeyFile": "~/.hq/notes-key.txt",
         "releaseTagsRepo": "~/Projects/my-game",
-        "releaseTagPrefix": "release-push"
+        "releaseTagPrefix": "release-push",
+        "levelsDir": "~/Projects/my-game/levels"
       },
       "extraSources": [
         {
@@ -58,7 +59,9 @@
         "envFile": "~/Projects/second-game/.env.local",
         "table": "visitor_events",
         "visitorColumn": "visitor",
-        "timeColumn": "at"
+        "timeColumn": "at",
+        "ownerEmails": ["you@example.com"],
+        "appPublic": false
       }
     },
     {

@@ -15,6 +15,7 @@ const N = (() => {
     if (op === 'status') return { paired: demo, device: 'Preview' };
     if (op === 'api') {
       if (!demo) throw new Error('not paired');
+      if (args.path.startsWith('/api/detail?game=')) return { status: 200, data: window.__DETAIL?.[decodeURIComponent(args.path.split('=')[1])] || { empty: true } };
       if (args.path === '/api/state') return { status: 200, data: window.DEMO_STATE || (window.DEMO_STATE = demoState()) };
       if (args.path.startsWith('/api/results')) return { status: 200, data: { results: demoResults, pending: [] } };
       if (args.path === '/api/alerts') return { status: 200, data: { prefs: { usage: false }, alerts: [
@@ -170,7 +171,7 @@ function homeView() {
     <div class="lbl"><span>Players today ${change(tot.playersToday, tot.playersSameTimeYesterday)}</span><i>tap for detail ›</i></div>
     <div class="big" id="bigNum" data-count="${tot.playersToday ?? ''}">${fmt(tot.playersToday)}</div>
     <div class="now"><em>${fmt(nowN)}</em> ${tot.playingNow != null ? 'playing right now' : 'played in the last hour'}</div>
-    <div class="split">${gs.map(g => `<div class="r"><span class="n" style="color:${g.color}">${esc(g.name)}</span><span class="bar"><span style="width:${(g.players?.today || 0) / mx * 100}%;background:${g.color};box-shadow:0 0 8px ${g.color}88"></span></span><span class="v">${g.players?.today != null ? fmt(g.players.today) : esc(g.note ? '–' : 'none')}</span></div>`).join('') || `<div class="empty">${face('sleepy')} Waiting for the Mac to send numbers…</div>`}</div>
+    <div class="split">${gs.map(g => `<div class="r" data-open-game="${esc(g.id)}"><span class="n" style="color:${g.color}">${esc(g.name)}</span><span class="bar"><span style="width:${(g.players?.today || 0) / mx * 100}%;background:${g.color};box-shadow:0 0 8px ${g.color}88"></span></span><span class="v">${g.players?.today != null ? fmt(g.players.today) : esc(g.note ? '–' : 'none')}</span></div>`).join('') || `<div class="empty">${face('sleepy')} Waiting for the Mac to send numbers…</div>`}</div>
   </button>
   <div class="sec2"><h2>Needs you · ${wait.length}</h2>
     ${wait.map(w => { const g = gameOf(w), p = proj(w); const text = (w.title || '') + ' ' + (w.ask || ''); const readyAction = /\bready\b/i.test(text) && p.project && (S?.quickActions || []).some(a => a.type === 'message' && a.toProject === p.project) ? (S?.quickActions || []).find(a => a.type === 'message' && a.toProject === p.project && (/testflight/i.test(text) ? /testflight/i.test(a.id) : /deploy|ship|website/i.test(text) && /deploy/i.test(a.id))) : null; return `<div class="ask" data-winrow="${esc(w.sessionId)}"><span class="k">${esc(w.letter)}</span><span class="tx"><span class="t">${esc(w.ask || w.title)}</span><span class="s">${g ? `<b style="color:${g.color}">${esc(g.name)}</b>` : esc(p.project || 'Window ' + w.letter)}${p.prompt ? ' · permission' : ''}${w.title && w.ask ? ' · ' + esc(w.title) : ''}</span></span>${readyAction ? `<button class="yes" data-qa="${esc(readyAction.id)}">${esc(readyAction.short)}</button>` : yesNo(w.ask) || p.prompt ? `<button class="yes" data-${p.prompt ? 'answer' : 'quick'}="${esc(w.sessionId)}" data-text="yes">Yes</button>` : ''}</div>`; }).join('') || `<div class="calm">${face()}<span>Nothing waiting on you.</span></div>`}
@@ -200,7 +201,7 @@ function gamesView() {
   <div class="date">${esc(today())}</div><h1>Games</h1>
   <div class="pills">${gs.map(x => `<button class="pill ${x.id === g.id ? 'on' : ''}" style="${x.id === g.id ? `background:${x.color}` : `color:${x.color}`}" data-pick="${x.id}">${esc(x.name)}</button>`).join('')}</div>
   <div class="seg"><button class="${wk ? '' : 'on'}" data-range="today">Today</button><button class="${wk ? 'on' : ''}" data-range="week">7 days</button></div>
-  <div class="gbig">
+  <div class="gbig" data-open-game="${esc(g.id)}">
     <div><b style="color:${g.color}" data-morph="${(wk ? g.players?.week : g.players?.today) ?? ''}">${fmt(wk ? g.players?.week : g.players?.today)}</b><span>players</span></div>
     <div><b style="color:var(--money)" data-morph="${(wk ? g.money?.weekCents : g.money?.todayCents) ?? ''}" data-money="1">${g.money?.connected === false ? '–' : money(wk ? g.money?.weekCents : g.money?.todayCents)}</b><span>money</span></div>
   </div>
@@ -694,6 +695,7 @@ document.addEventListener('touchend', async e => {
 document.addEventListener('touchcancel', () => { pullStart = null; }, { passive: true });
 
 document.addEventListener('click', e => {
+  const gdEntry = e.target.closest('[data-open-game]'); if (gdEntry) { haptic('light'); return window.openGame(gdEntry.dataset.openGame); }
   const mk = !e.target.closest('button') && e.target.closest('.tl.long');
   if (mk) { const k = mk.dataset.mk; expanded.has(k) ? expanded.delete(k) : expanded.add(k); mk.classList.toggle('open'); mk.querySelector('i').textContent = mk.classList.contains('open') ? 'show less' : 'show more'; return; }
   const wr = !e.target.closest('button') && e.target.closest('[data-winrow]'); if (wr) { haptic('light'); return windowSheet(wr.dataset.winrow); }
@@ -701,13 +703,13 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) { if (e.target.closest('.scrim')) closeSheet(); return; }
   const d = b.dataset; if (!d.key && !d.quick) haptic('light');
   if (d.tab) return go(d.tab);
-  if (d.wf) return worldFilter(d.wf);
-  if (d.vgame) { visitorGame = d.vgame; visitorsRender(); return; }
+  if (d.wf) return d.wf === 'all' ? worldFilter(d.wf) : window.openGame(d.wf);
+  if (d.vgame) { if (d.vgame !== 'all') return window.openGame(d.vgame); visitorGame = d.vgame; visitorsRender(); return; }
   if (d.visitor) { visitorSheet(d.visitor); return; }
   if (d.vlist) { visitorList(d.vlist); return; }
   if (b.id === 'globe-expand' || b.id === 'globe-close') { $('#world').classList.toggle('expanded', b.id === 'globe-expand'); globe?.resize(); return; }
-  if (d.game) { closeSheet(); gameSel = d.game; localStorage.game = d.game; return go('games'); }
-  if (d.pick) { gameSel = d.pick; localStorage.game = d.pick; return render(); }
+  if (d.game) { closeSheet(); return window.openGame(d.game); }
+  if (d.pick) { gameSel = d.pick; localStorage.game = d.pick; render(); return window.openGame(d.pick); }
   if (d.win) return windowSheet(d.win);
   if (d.answer) { const w = (S?.windows || []).find(x => x.sessionId === d.answer); return command('key', { sessionId: d.answer, letter: w?.letter, key: '1' }, { okText: 'Yes → ' + (w?.letter || '') }); }
   if (d.quick) { const w = (S?.windows || []).find(x => x.sessionId === d.quick); return command('send', { sessionId: d.quick, letter: w?.letter, text: d.text }, { okText: 'Sent “' + d.text + '” to ' + (w?.letter || '') }); }

@@ -15,6 +15,7 @@ import { pickupPictures, deliverPictures } from './attachments.mjs';
 import { COUNTRY, CITY } from './geo-table.mjs';
 import { localSites, openLocal, startLocalSites, configureLocalRelay } from './local-sites.mjs';
 import { alertText, questionText } from '../worker/src/alert-text.js';
+import { adminApiDetail, databaseDetail } from './gamedetail.mjs';
 
 const HOME = os.homedir(), ROOT = path.join(HOME, '.phone-dashboard'), KEYS = path.join(ROOT, 'keys');
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -823,6 +824,18 @@ function claudeLimits() {
   return { weekPct: L.weekPct, resets, resetsAt: r && !isNaN(r) ? r.getTime() : null, at: L.at };
 }
 
+// Game detail screens: one compact JSON per game (players, gameplay, growth, money), rebuilt every 10 minutes and sent to its own
+// worker slot so the 15-second state push stays small. Read-only; no emails, IPs or raw visitor ids.
+const detailCtx = { readKeyFile, tilde, readJson, ROOT, salt: visitorSalt };
+const detailAt = {};
+async function refreshDetails(force) {
+  for (const g of CFG.games) {
+    const fn = g.adapter.type === 'custom-admin-api' ? adminApiDetail : g.adapter.type === 'supabase-visits' ? databaseDetail : null; if (!fn) continue;
+    if (!force && Date.now() - (detailAt[g.id] || 0) < 10 * 60_000) continue; detailAt[g.id] = Date.now();
+    try { const d = await fn(g, detailCtx); const body = JSON.stringify(d); if (body.length > 1_500_000) throw new Error('detail too big ' + body.length); await wk('/api/mac/detail', { game: g.id, data: d }); log('detail', g.id, Math.round(body.length / 1024) + 'KB'); }
+    catch (e) { log('detail ' + g.id, e.message); detailAt[g.id] = Date.now() - 8 * 60_000; }
+  }
+}
 let lastPushAt = 0;
 async function loop() {
   log('helper started; worker', WORKER);
@@ -841,6 +854,7 @@ async function loop() {
               collecting = true; collectStats().catch(e => log('stats', e.message)).finally(() => { collecting = false; });
             }
             await refreshVisitorLive();
+            refreshDetails().catch(() => {});
             const ws = await windows();
             await wk('/api/mac/state', await buildState(ws));
           } catch (e) { log('state', e.message); }
@@ -858,5 +872,6 @@ else if (mode === 'once') { await collectStats(); const ws = await windows(); co
 else if (mode === 'windows') console.log(JSON.stringify((await windows()).map(({ pid, tty, ...w }) => w), null, 1));
 else if (mode === 'testkeys') { for (const k of process.argv.slice(4)) { await pressKey({ tty: process.argv[3] }, k); await sleep(300); } }
 else if (mode === 'testaction') console.log(await action(process.argv[3], [], process.argv[4]));
+else if (mode === 'detail') { const g = CFG.games.find(x => x.id === process.argv[3]); const d = await (g.adapter.type === 'custom-admin-api' ? adminApiDetail : databaseDetail)(g, detailCtx); fs.writeFileSync(process.argv[4] || '/dev/stdout', JSON.stringify(d)); }
 else if (mode === 'testtotal') console.log(JSON.stringify(await stripeTotal()));
 else await loop();
